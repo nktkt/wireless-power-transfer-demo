@@ -1,0 +1,531 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="UTF-8">
+<title>ワイヤレス給電 — 共振結合でLEDを光らせる</title>
+<style>
+  :root{
+    --bg:#0d1117;
+    --panel:#161b22;
+    --panel2:#1c2330;
+    --border:#2a3342;
+    --fg:#e6edf3;
+    --muted:#9aa7b3;
+    --accent:#7ee3ff;
+    --accent2:#ffd166;
+    --good:#7ee787;
+    --warn:#ffa657;
+    --bad:#ff7b72;
+    --font-mono: ui-monospace, "SF Mono", "Menlo", "Consolas", "Courier New", monospace;
+  }
+  *{box-sizing:border-box;}
+  html,body{margin:0;padding:0;background:var(--bg);color:var(--fg);font-family:var(--font-mono);font-size:14px;line-height:1.55;}
+  header{
+    padding:18px 28px;
+    border-bottom:1px solid var(--border);
+    background:linear-gradient(180deg,#11161f,#0d1117);
+  }
+  header h1{
+    margin:0;font-size:18px;letter-spacing:0.02em;font-weight:600;
+    color:var(--fg);
+  }
+  header .sub{color:var(--muted);font-size:12px;margin-top:4px;}
+  main{
+    display:grid;
+    grid-template-columns: 1.4fr 1fr;
+    gap:18px;
+    padding:18px 28px 28px;
+    max-width:1400px;margin:0 auto;
+  }
+  .panel{
+    background:var(--panel);
+    border:1px solid var(--border);
+    border-radius:8px;
+    padding:16px 18px;
+  }
+  .panel h2{
+    margin:0 0 12px 0;
+    font-size:13px;
+    font-weight:600;
+    color:var(--accent);
+    text-transform:uppercase;
+    letter-spacing:0.08em;
+  }
+  .diagram{grid-column:1 / 2;}
+  .controls{grid-column:2 / 3;}
+  .readouts{grid-column:1 / 2;}
+  .plot{grid-column:2 / 3;}
+  .explain{grid-column:1 / 3;}
+
+  /* Sliders */
+  .slider-row{
+    display:flex;flex-direction:column;gap:4px;
+    margin-bottom:14px;
+  }
+  .slider-row .lab{display:flex;justify-content:space-between;align-items:baseline;}
+  .slider-row .name{font-size:12px;color:var(--muted);}
+  .slider-row .val{font-size:13px;color:var(--accent2);font-variant-numeric:tabular-nums;}
+  input[type=range]{
+    -webkit-appearance:none;appearance:none;
+    width:100%;height:4px;background:#2a3342;border-radius:2px;outline:none;
+  }
+  input[type=range]::-webkit-slider-thumb{
+    -webkit-appearance:none;appearance:none;
+    width:14px;height:14px;border-radius:50%;
+    background:var(--accent);cursor:pointer;border:none;
+    box-shadow:0 0 6px rgba(126,227,255,0.5);
+  }
+  input[type=range]::-moz-range-thumb{
+    width:14px;height:14px;border-radius:50%;
+    background:var(--accent);cursor:pointer;border:none;
+  }
+
+  /* Readouts */
+  .kv{
+    display:grid;grid-template-columns:auto 1fr;gap:6px 16px;
+    font-size:13px;
+  }
+  .kv dt{color:var(--muted);}
+  .kv dd{margin:0;color:var(--fg);font-variant-numeric:tabular-nums;}
+  .regime{
+    margin-top:12px;padding:8px 12px;border-radius:6px;
+    font-size:13px;font-weight:600;text-align:center;
+    border:1px solid transparent;
+  }
+  .regime.under{color:var(--warn);border-color:var(--warn);background:rgba(255,166,87,0.08);}
+  .regime.crit {color:var(--good);border-color:var(--good);background:rgba(126,231,135,0.08);}
+  .regime.over {color:var(--bad); border-color:var(--bad); background:rgba(255,123,114,0.08);}
+
+  /* Explain */
+  .explain p{margin:6px 0;color:var(--fg);font-size:13px;}
+  .explain .muted{color:var(--muted);font-size:12px;}
+
+  /* SVG */
+  svg.diag{width:100%;height:auto;display:block;}
+  .coil-label{fill:var(--muted);font-size:10px;font-family:var(--font-mono);}
+  .node-label{fill:var(--fg);font-size:11px;font-family:var(--font-mono);}
+
+  canvas{display:block;background:#0b0f15;border-radius:6px;border:1px solid var(--border);}
+
+  footer{
+    text-align:center;color:var(--muted);font-size:11px;padding:14px 10px 22px;
+  }
+
+  @media (max-width:900px){
+    main{grid-template-columns:1fr;}
+    .diagram,.controls,.readouts,.plot,.explain{grid-column:1 / 2;}
+  }
+</style>
+</head>
+<body>
+<header>
+  <h1>ワイヤレス給電 — 共振結合でLEDを光らせる</h1>
+  <div class="sub">Resonant Inductive Coupling — interactive demo</div>
+</header>
+
+<main>
+
+  <!-- Diagram -->
+  <section class="panel diagram">
+    <h2>回路図 / Field Animation</h2>
+    <svg class="diag" viewBox="0 0 720 300" xmlns="http://www.w3.org/2000/svg" aria-label="wireless power diagram">
+      <defs>
+        <radialGradient id="ledGlow" cx="50%" cy="50%" r="50%">
+          <stop offset="0%" stop-color="#ffe27a" stop-opacity="1"/>
+          <stop offset="60%" stop-color="#ffb347" stop-opacity="0.5"/>
+          <stop offset="100%" stop-color="#ff8c1a" stop-opacity="0"/>
+        </radialGradient>
+        <linearGradient id="wire" x1="0" x2="1">
+          <stop offset="0%" stop-color="#9aa7b3"/>
+          <stop offset="100%" stop-color="#9aa7b3"/>
+        </linearGradient>
+        <marker id="arrowHead" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+          <path d="M 0 0 L 10 5 L 0 10 z" fill="#7ee3ff"/>
+        </marker>
+      </defs>
+
+      <!-- PRIMARY SIDE -->
+      <!-- AC source -->
+      <g transform="translate(40,130)">
+        <circle cx="25" cy="25" r="22" fill="none" stroke="#9aa7b3" stroke-width="1.5"/>
+        <path id="sineIcon" d="M10,25 Q17,10 25,25 T40,25" fill="none" stroke="#7ee3ff" stroke-width="1.8"/>
+        <text x="25" y="70" text-anchor="middle" class="node-label">AC</text>
+      </g>
+      <!-- wires primary -->
+      <path d="M85,140 L140,140" stroke="#9aa7b3" stroke-width="1.5" fill="none"/>
+      <path d="M85,170 L120,170 L120,200 L260,200 L260,185" stroke="#9aa7b3" stroke-width="1.5" fill="none"/>
+      <!-- Capacitor primary (C1) -->
+      <g transform="translate(150,130)">
+        <line x1="0" y1="0" x2="0" y2="20" stroke="#9aa7b3" stroke-width="2"/>
+        <line x1="8" y1="0" x2="8" y2="20" stroke="#9aa7b3" stroke-width="2"/>
+        <line x1="-10" y1="10" x2="0" y2="10" stroke="#9aa7b3" stroke-width="1.5"/>
+        <line x1="8" y1="10" x2="18" y2="10" stroke="#9aa7b3" stroke-width="1.5"/>
+        <text x="4" y="-6" text-anchor="middle" class="coil-label">C₁</text>
+      </g>
+      <!-- Primary coil L1 (drawn as series of arcs) -->
+      <g id="primaryCoil" transform="translate(180,130)">
+        <path d="M0,10 q8,-14 16,0 q8,-14 16,0 q8,-14 16,0 q8,-14 16,0 q8,-14 16,0"
+              fill="none" stroke="#e6edf3" stroke-width="2"/>
+        <line x1="80" y1="10" x2="86" y2="10" stroke="#9aa7b3" stroke-width="1.5"/>
+        <text x="40" y="-6" text-anchor="middle" class="coil-label">L₁ (primary)</text>
+      </g>
+      <!-- primary return wire -->
+      <path d="M266,140 L266,185" stroke="#9aa7b3" stroke-width="1.5" fill="none"/>
+
+      <!-- GAP with field lines -->
+      <g id="fieldLines" transform="translate(295,150)">
+        <!-- arcs will be generated dynamically -->
+      </g>
+      <text x="360" y="270" text-anchor="middle" class="coil-label" id="gapLabel">air gap (coupling k)</text>
+
+      <!-- SECONDARY SIDE -->
+      <!-- Secondary coil L2 -->
+      <g id="secondaryCoil" transform="translate(440,130)">
+        <line x1="-6" y1="10" x2="0" y2="10" stroke="#9aa7b3" stroke-width="1.5"/>
+        <path d="M0,10 q8,-14 16,0 q8,-14 16,0 q8,-14 16,0 q8,-14 16,0 q8,-14 16,0"
+              fill="none" stroke="#e6edf3" stroke-width="2"/>
+        <text x="40" y="-6" text-anchor="middle" class="coil-label">L₂ (secondary)</text>
+      </g>
+      <!-- wires sec -->
+      <path d="M440,140 L420,140 L420,200 L560,200 L560,185" stroke="#9aa7b3" stroke-width="1.5" fill="none"/>
+      <path d="M520,140 L560,140" stroke="#9aa7b3" stroke-width="1.5" fill="none"/>
+
+      <!-- Capacitor secondary C2 -->
+      <g transform="translate(528,130)">
+        <line x1="0" y1="0" x2="0" y2="20" stroke="#9aa7b3" stroke-width="2"/>
+        <line x1="8" y1="0" x2="8" y2="20" stroke="#9aa7b3" stroke-width="2"/>
+        <text x="4" y="-6" text-anchor="middle" class="coil-label">C₂</text>
+      </g>
+
+      <!-- Rectifier (diode symbol) -->
+      <g transform="translate(575,125)">
+        <path d="M0,15 L0,35 L18,25 Z" fill="none" stroke="#9aa7b3" stroke-width="1.5"/>
+        <line x1="18" y1="15" x2="18" y2="35" stroke="#9aa7b3" stroke-width="1.5"/>
+        <line x1="-10" y1="25" x2="0" y2="25" stroke="#9aa7b3" stroke-width="1.5"/>
+        <line x1="18" y1="25" x2="28" y2="25" stroke="#9aa7b3" stroke-width="1.5"/>
+        <text x="9" y="8" text-anchor="middle" class="coil-label">rect.</text>
+      </g>
+
+      <!-- LED -->
+      <g transform="translate(620,140)">
+        <!-- glow -->
+        <circle id="ledGlowCircle" cx="15" cy="10" r="26" fill="url(#ledGlow)" opacity="0.0"/>
+        <!-- LED triangle -->
+        <path d="M0,0 L0,20 L18,10 Z" fill="#ffd166" id="ledBody" opacity="0.25" stroke="#ffb347" stroke-width="1"/>
+        <line x1="18" y1="0" x2="18" y2="20" stroke="#ffb347" stroke-width="1.5"/>
+        <!-- emission arrows -->
+        <g id="ledRays" opacity="0.25">
+          <line x1="22" y1="-2" x2="30" y2="-10" stroke="#ffd166" stroke-width="1.2" marker-end="url(#arrowHead)"/>
+          <line x1="26" y1="4"  x2="36" y2="-2" stroke="#ffd166" stroke-width="1.2" marker-end="url(#arrowHead)"/>
+        </g>
+        <line x1="-10" y1="10" x2="0" y2="10" stroke="#9aa7b3" stroke-width="1.5"/>
+        <line x1="18" y1="10" x2="28" y2="10" stroke="#9aa7b3" stroke-width="1.5"/>
+        <text x="14" y="38" text-anchor="middle" class="node-label">LED</text>
+      </g>
+      <!-- LED return wire to ground -->
+      <path d="M648,150 L648,210 L560,210" stroke="#9aa7b3" stroke-width="1.5" fill="none"/>
+
+    </svg>
+  </section>
+
+  <!-- Controls -->
+  <section class="panel controls">
+    <h2>パラメータ / Sliders</h2>
+
+    <div class="slider-row">
+      <div class="lab">
+        <span class="name">駆動周波数 f  (drive frequency)</span>
+        <span class="val"><span id="fVal">1.000</span> MHz</span>
+      </div>
+      <input type="range" id="f" min="0.5" max="1.5" step="0.005" value="1.0">
+    </div>
+
+    <div class="slider-row">
+      <div class="lab">
+        <span class="name">結合係数 k  (coupling / distance)</span>
+        <span class="val" id="kVal">0.150</span>
+      </div>
+      <input type="range" id="k" min="0.01" max="0.5" step="0.005" value="0.15">
+    </div>
+
+    <div class="slider-row">
+      <div class="lab">
+        <span class="name">Q 値  (quality factor)</span>
+        <span class="val" id="qVal">100</span>
+      </div>
+      <input type="range" id="q" min="10" max="500" step="1" value="100">
+    </div>
+
+    <div style="margin-top:8px;font-size:11px;color:var(--muted);">
+      f₀ = 1.000 MHz に両コイルを同時共振させた想定。
+    </div>
+  </section>
+
+  <!-- Readouts -->
+  <section class="panel readouts">
+    <h2>計算結果 / Readouts</h2>
+    <dl class="kv">
+      <dt>共振周波数 f₀</dt><dd>1.000 MHz (reference)</dd>
+      <dt>離調率 u = (f−f₀)/f₀</dt><dd id="uOut">0.000</dd>
+      <dt>kQ 積</dt><dd id="kqOut">15.0</dd>
+      <dt>正規化電力 P / P_max</dt><dd id="pOut">—</dd>
+      <dt>ピーク分裂周波数 ±</dt><dd id="splitOut">—</dd>
+    </dl>
+    <div id="regime" class="regime crit">critically coupled (kQ ≈ 1)</div>
+  </section>
+
+  <!-- Plot -->
+  <section class="panel plot">
+    <h2>|H(f)|² 周波数特性</h2>
+    <canvas id="plot" width="400" height="200"></canvas>
+    <div style="font-size:11px;color:var(--muted);margin-top:6px;">
+      横軸: f (0.5–1.5 MHz)　縦軸: 正規化電力　黄線: 現在の f
+    </div>
+  </section>
+
+  <!-- Explain -->
+  <section class="panel explain">
+    <h2>解説 / Explanation</h2>
+    <p>1. 一次側と二次側がどちらも同じ <b>f₀</b> で <b>LC共振</b> していると、蓄えられるエネルギーが何周期も往復して増幅されるため、わずかな結合でも大きな電力が二次側へ渡ります。非共振なら、結合係数 k が同じでも二次側に届くのは一瞬の磁束変化分だけです。</p>
+    <p>2. <b>結合係数 k</b> はコイル間の磁束リンク率 (距離・軸ずれで決まる幾何量)、<b>Q 値</b> は共振器が蓄えるエネルギーと1周期あたりの損失の比です。伝送効率の主要指標は両者の積 <b>kQ</b>。<b>kQ ≈ 1</b> が臨界結合で、整合が取れていれば原理上 50% 近い電力が負荷へ向かいます。</p>
+    <p>3. <b>kQ &lt; 1</b> (under-coupled) では共振で尖ったピークが1本立ちますが振幅は小さく、<b>kQ &gt; 1</b> (over-coupled) になると応答が <b>f₀ ± f₀·k/2</b> 付近の2つのピークに割れます。これが <b>周波数分裂 (frequency splitting)</b>。中央 f₀ での伝送が凹むので、実装では駆動周波数をピーク側へ追従させる制御が使われます。</p>
+    <p class="muted">※ 本デモは解析を直観的に見せるための簡略モデルで、定数は規格化されています。実機ではインピーダンス整合・整流損・自己共振などを個別に考慮します。</p>
+  </section>
+
+</main>
+
+<footer>— interactive single-file demo / dark theme —</footer>
+
+<script>
+(() => {
+  // ---------------- constants ----------------
+  const F0 = 1.0; // MHz reference resonance
+
+  // ---------------- DOM refs ----------------
+  const fEl = document.getElementById('f');
+  const kEl = document.getElementById('k');
+  const qEl = document.getElementById('q');
+  const fVal = document.getElementById('fVal');
+  const kVal = document.getElementById('kVal');
+  const qVal = document.getElementById('qVal');
+  const uOut = document.getElementById('uOut');
+  const kqOut = document.getElementById('kqOut');
+  const pOut = document.getElementById('pOut');
+  const splitOut = document.getElementById('splitOut');
+  const regime = document.getElementById('regime');
+  const ledGlow = document.getElementById('ledGlowCircle');
+  const ledBody = document.getElementById('ledBody');
+  const ledRays = document.getElementById('ledRays');
+  const fieldG = document.getElementById('fieldLines');
+  const canvas = document.getElementById('plot');
+  const ctx = canvas.getContext('2d');
+
+  // ---------------- physics ----------------
+  // Simplified normalized steady-state power transfer for two
+  // coupled RLC resonators, load matched, written in terms of
+  // normalized frequency u = f/f0 and A = kQ.
+  //
+  //   P_norm(u, A) = (2 A u)^2 / ( (A^2 + 1 - u^2)^2 + (2u/Q_eff)^2 * (something) )
+  //
+  // A common textbook form (normalized to peak at critical coupling):
+  //   |S21|^2 ∝ (2 A)^2 / ( (1 + A^2 - u'^2)^2 + 4 u'^2 )
+  //   where u' = Q * (u - 1/u)   (reactance-weighted detuning)
+  //
+  // We'll use that. It reproduces: single peak for A<1, splitting for A>1,
+  // amplitude ~1 when matched.
+  function pNorm(fMHz, k, Q){
+    const u = fMHz / F0;
+    const A = k * Q;
+    // reactance-weighted detuning
+    const up = Q * (u - 1/u);
+    const num = (2 * A) * (2 * A);
+    const den = Math.pow(1 + A*A - up*up, 2) + 4*up*up;
+    const P = num / den;
+    // normalize so theoretical max is 1 (critical match peak ≈ 1)
+    return P;
+  }
+
+  // Split frequency ± when over-coupled: f0 * sqrt(1 ± k) approximately
+  function splitFreqs(k){
+    const low  = F0 * Math.sqrt(1 - k);
+    const high = F0 * Math.sqrt(1 + k);
+    return [low, high];
+  }
+
+  // ---------------- rendering ----------------
+  function classify(kq){
+    if (kq < 0.7) return ['under','under-coupled (kQ < 1)'];
+    if (kq > 1.5) return ['over', 'over-coupled (kQ > 1) — frequency splitting'];
+    return ['crit', 'critically coupled (kQ ≈ 1)'];
+  }
+
+  function redrawField(k, f){
+    // clear
+    while (fieldG.firstChild) fieldG.removeChild(fieldG.firstChild);
+
+    // number of arcs depends on k (denser coupling => more lines)
+    const nArcs = Math.round(3 + k * 18); // 3..12
+    const baseOpacity = Math.min(1, 0.2 + k * 1.5);
+    // pulsing tied to phase
+    const pulse = 0.6 + 0.4 * Math.sin(perfPhase);
+
+    for (let i = 0; i < nArcs; i++){
+      const t = (i + 0.5) / nArcs; // 0..1
+      // vertical offset from -60 to +60
+      const yOff = (t - 0.5) * 130;
+      // arc geometry: start on primary side, end on secondary side
+      // primary right edge ~ x=0 (group translated to 295,150), end x=145 (since secondary coil starts at diff)
+      const x1 = -30, x2 = 150;
+      const cx = (x1 + x2)/2;
+      const cy = yOff * 0.5;
+      // d path: M x1,yOff Q cx,cy x2,yOff
+      const d = `M ${x1} ${yOff} Q ${cx} ${cy} ${x2} ${yOff}`;
+      const arc = document.createElementNS('http://www.w3.org/2000/svg','path');
+      arc.setAttribute('d', d);
+      arc.setAttribute('fill','none');
+      arc.setAttribute('stroke','#7ee3ff');
+      arc.setAttribute('stroke-width','1.2');
+      arc.setAttribute('stroke-dasharray','4 4');
+      // phase offset per arc to animate flow
+      const localPhase = perfPhase - i * 0.6;
+      const dashOffset = (Math.sin(localPhase) * 8).toFixed(2);
+      arc.setAttribute('stroke-dashoffset', dashOffset);
+      arc.setAttribute('opacity', (baseOpacity * (0.5 + 0.5 * Math.sin(localPhase))).toFixed(3));
+      fieldG.appendChild(arc);
+    }
+  }
+
+  function drawPlot(kCur, qCur, fCur){
+    const W = canvas.width, H = canvas.height;
+    ctx.clearRect(0,0,W,H);
+
+    // axes
+    ctx.strokeStyle = '#2a3342';
+    ctx.lineWidth = 1;
+    ctx.beginPath();
+    ctx.moveTo(30, 10); ctx.lineTo(30, H-22); ctx.lineTo(W-8, H-22);
+    ctx.stroke();
+
+    // grid
+    ctx.strokeStyle = '#1b2230';
+    for (let gy=0; gy<=4; gy++){
+      const y = 10 + (H-32) * gy/4;
+      ctx.beginPath(); ctx.moveTo(30, y); ctx.lineTo(W-8, y); ctx.stroke();
+    }
+    for (let gx=0; gx<=5; gx++){
+      const x = 30 + (W-38) * gx/5;
+      ctx.beginPath(); ctx.moveTo(x, 10); ctx.lineTo(x, H-22); ctx.stroke();
+    }
+
+    // sweep f in [0.5, 1.5] MHz
+    const N = 400;
+    const fMin = 0.5, fMax = 1.5;
+    const data = new Array(N);
+    let maxP = 0;
+    for (let i=0;i<N;i++){
+      const f = fMin + (fMax-fMin)*(i/(N-1));
+      const p = pNorm(f, kCur, qCur);
+      data[i] = p;
+      if (p > maxP) maxP = p;
+    }
+    const scale = maxP > 0 ? 1/Math.max(maxP, 1) : 1;
+    // draw curve normalized so peak fills plot
+    ctx.strokeStyle = '#7ee3ff';
+    ctx.lineWidth = 1.6;
+    ctx.beginPath();
+    for (let i=0;i<N;i++){
+      const x = 30 + (W-38) * (i/(N-1));
+      const yNorm = data[i] / Math.max(maxP, 1e-9);
+      const y = (H-22) - yNorm * (H-32);
+      if (i===0) ctx.moveTo(x,y); else ctx.lineTo(x,y);
+    }
+    ctx.stroke();
+
+    // fill under curve
+    ctx.fillStyle = 'rgba(126,227,255,0.12)';
+    ctx.lineTo(W-8, H-22);
+    ctx.lineTo(30, H-22);
+    ctx.closePath();
+    ctx.fill();
+
+    // marker for current f
+    const mx = 30 + (W-38) * ((fCur - fMin)/(fMax-fMin));
+    ctx.strokeStyle = '#ffd166';
+    ctx.lineWidth = 1.2;
+    ctx.setLineDash([4,3]);
+    ctx.beginPath(); ctx.moveTo(mx, 10); ctx.lineTo(mx, H-22); ctx.stroke();
+    ctx.setLineDash([]);
+
+    // labels
+    ctx.fillStyle = '#9aa7b3';
+    ctx.font = '10px ui-monospace, Menlo, monospace';
+    ctx.fillText('0.5', 26, H-8);
+    ctx.fillText('1.0', 30 + (W-38)*0.5 - 8, H-8);
+    ctx.fillText('1.5 MHz', W-34, H-8);
+    ctx.fillText('P/P_max', 2, 14);
+  }
+
+  // ---------------- state / loop ----------------
+  let perfPhase = 0;
+  let last = performance.now();
+
+  function update(now){
+    const dt = Math.min(50, now - last) / 1000;
+    last = now;
+
+    const f = parseFloat(fEl.value);
+    const k = parseFloat(kEl.value);
+    const q = parseFloat(qEl.value);
+
+    // animation phase: proportional to drive frequency
+    // scale so 1 MHz -> noticeable flow but not strobing
+    perfPhase += dt * (2 * Math.PI) * (f * 3); // visual only
+
+    // numerical
+    const u = (f - F0) / F0;
+    const kq = k * q;
+    const p = pNorm(f, k, q);
+
+    // update text
+    fVal.textContent = f.toFixed(3);
+    kVal.textContent = k.toFixed(3);
+    qVal.textContent = q.toFixed(0);
+    uOut.textContent = (u >= 0 ? '+' : '') + u.toFixed(3);
+    kqOut.textContent = kq.toFixed(2);
+    pOut.textContent = p.toFixed(3);
+    const [fl, fh] = splitFreqs(k);
+    splitOut.textContent = `${fl.toFixed(3)} / ${fh.toFixed(3)} MHz`;
+
+    const [cls, txt] = classify(kq);
+    regime.className = 'regime ' + cls;
+    regime.textContent = txt;
+
+    // LED brightness: clamp p to [0,1]
+    const brightness = Math.max(0, Math.min(1, p));
+    ledGlow.setAttribute('opacity', (brightness * 0.95).toFixed(3));
+    ledBody.setAttribute('opacity', (0.25 + brightness * 0.75).toFixed(3));
+    ledRays.setAttribute('opacity', (0.1 + brightness * 0.9).toFixed(3));
+    // add a subtle pulse
+    const flick = 1 + 0.05 * Math.sin(perfPhase * 2);
+    ledGlow.setAttribute('r', (22 + brightness * 12 * flick).toFixed(1));
+
+    // field lines
+    redrawField(k, f);
+
+    // plot
+    drawPlot(k, q, f);
+
+    requestAnimationFrame(update);
+  }
+
+  // attach listeners (they all just read current values in the loop;
+  // but we still poke it to ensure first paint is immediate)
+  for (const el of [fEl, kEl, qEl]){
+    el.addEventListener('input', ()=>{ /* noop, loop reads values */ });
+  }
+
+  requestAnimationFrame((t)=>{ last = t; update(t); });
+})();
+</script>
+</body>
+</html>
